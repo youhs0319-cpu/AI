@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <title>Teachable Machine RPS</title>
+</head>
+
+<body>
+<div>Teachable Machine Image Model</div>
+<button type="button" onclick="init()">Start</button>
+<div id="webcam-container"></div>
+<div id="label-container"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+
+<script>
+
+const URL = "./my_model/";
+
+let model, webcam, labelContainer, maxPredictions;
+let lastSpoken = "";
+let isSpeaking = false;
+let voices = [];
+
+/* ==========================
+   음성 설정
+========================== */
+
+// 음성 목록 로드
+window.speechSynthesis.onvoiceschanged = () => {
+    voices = speechSynthesis.getVoices();
+};
+
+function speak(text) {
+    if (isSpeaking) return;
+
+    const utterance = new SpeechSynthesisUtterance(text);
+
+    // 한국어 음성 선택
+    const koreanVoice = voices.find(v => v.lang === "ko-KR");
+    if (koreanVoice) {
+        utterance.voice = koreanVoice;
+    }
+
+    utterance.lang = "ko-KR";
+    utterance.rate = 1;
+    utterance.pitch = 1;
+
+    isSpeaking = true;
+
+    utterance.onend = () => {
+        isSpeaking = false;
+    };
+
+    speechSynthesis.cancel(); // 기존 음성 제거
+    speechSynthesis.speak(utterance);
+}
+
+/* ==========================
+   초기화
+========================== */
+
+async function init() {
+
+    // 🔥 브라우저 음성 엔진 깨우기 (자동재생 정책 대응)
+    speechSynthesis.cancel();
+    speechSynthesis.speak(new SpeechSynthesisUtterance(""));
+
+    const modelURL = URL + "model.json";
+    const metadataURL = URL + "metadata.json";
+
+    model = await tmImage.load(modelURL, metadataURL);
+    maxPredictions = model.getTotalClasses();
+
+    webcam = new tmImage.Webcam(200, 200, true);
+    await webcam.setup();
+    await webcam.play();
+
+    document.getElementById("webcam-container")
+            .appendChild(webcam.canvas);
+
+    labelContainer = document.getElementById("label-container");
+
+    for (let i = 0; i < maxPredictions; i++) {
+        labelContainer.appendChild(document.createElement("div"));
+    }
+
+    window.requestAnimationFrame(loop);
+}
+
+/* ==========================
+   루프
+========================== */
+
+async function loop() {
+    webcam.update();
+
+    try {
+        await predict();
+    } catch (e) {
+        console.error("에러:", e);
+    }
+
+    window.requestAnimationFrame(loop);
+}
+
+/* ==========================
+   예측
+========================== */
+
+async function predict() {
+
+    const prediction = await model.predict(webcam.canvas);
+
+    let highest = prediction[0];
+
+    for (let i = 1; i < prediction.length; i++) {
+        if (prediction[i].probability > highest.probability) {
+            highest = prediction[i];
+        }
+    }
+
+    if (highest.probability >= 0.8) {
+
+        labelContainer.childNodes[0].innerHTML = highest.className;
+
+        // 🔥 이전과 다를 때만 음성 출력
+        if (lastSpoken !== highest.className && !isSpeaking) {
+            lastSpoken = highest.className;
+            speak(highest.className);
+        }
+
+    } else {
+        labelContainer.childNodes[0].innerHTML = "알 수 없음";
+        lastSpoken = "";
+    }
+
+    // 확률 표시
+    for (let i = 0; i < maxPredictions; i++) {
+        const classPrediction =
+            prediction[i].className + ": " +
+            prediction[i].probability.toFixed(2);
+
+        labelContainer.childNodes[i].innerHTML = classPrediction;
+    }
+}
+
+</script>
+</body>
+</html>
